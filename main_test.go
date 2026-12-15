@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/dropbox/dropbox-sdk-go-unofficial/v6/dropbox/files"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 func TestStoreDiscoveredFilesSkipsDuplicateContentHash(t *testing.T) {
@@ -43,5 +46,21 @@ func TestRandomUndeliveredImagesSkipsOversizedFiles(t *testing.T) {
 	}
 	if len(got) != 1 || got[0].Path != "/alice.jpg" {
 		t.Fatalf("randomUndeliveredImages = %+v, want only /alice.jpg", got)
+	}
+}
+
+// TestContentSecurityPolicy asserts every route sends the CSP and no HSTS.
+func TestContentSecurityPolicy(t *testing.T) {
+	setupTestDB(t)
+	h := router(nil, prometheus.NewRegistry())
+	for _, path := range []string{"/", "/health", "/ready", "/metrics"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://artgrabber.example.com"+path, nil))
+		if got := rec.Header().Get("Content-Security-Policy"); got != csp {
+			t.Errorf("%s: Content-Security-Policy = %q, want %q", path, got, csp)
+		}
+		if got := rec.Header().Get("Strict-Transport-Security"); got != "" {
+			t.Errorf("%s: Strict-Transport-Security = %q, want empty", path, got)
+		}
 	}
 }
