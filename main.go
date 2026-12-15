@@ -25,6 +25,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"github.com/unrolled/secure"
 	artgrabberdb "go.icco.me/artgrabber/db"
 	"go.icco.me/gutil/logging"
 	"go.icco.me/gutil/tracing"
@@ -229,20 +230,7 @@ func main() {
 	go deliverImagesPeriodically(ctx, dg)
 	go cleanupOldMessageTracking(ctx)
 
-	r := chi.NewRouter()
-	r.Use(logging.Middleware(log.Desugar()))
-	r.Use(routeTag)
-
-	r.Get("/", homepageHandler)
-	r.Get("/health", healthCheckHandler)
-	r.Get("/ready", readyCheckHandler(dg))
-	r.Method(http.MethodGet, "/metrics", promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
-
-	handler := otelhttp.NewHandler(r, service,
-		otelhttp.WithFilter(func(req *http.Request) bool {
-			return req.URL.Path != "/metrics" && req.URL.Path != "/health" && req.URL.Path != "/ready"
-		}),
-	)
+	handler := router(dg, registry)
 
 	srv := &http.Server{
 		Addr:              ":" + port,
@@ -967,6 +955,27 @@ func routeTag(next http.Handler) http.Handler {
 			labeler.Add(semconv.HTTPRoute(pattern))
 		}
 	})
+}
+
+// csp allows the status page's inline styles and nothing else.
+const csp = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
+func router(dg *discordgo.Session, registry *prometheus.Registry) http.Handler {
+	r := chi.NewRouter()
+	r.Use(logging.Middleware(log.Desugar()))
+	r.Use(secure.New(secure.Options{ContentSecurityPolicy: csp}).Handler)
+	r.Use(routeTag)
+
+	r.Get("/", homepageHandler)
+	r.Get("/health", healthCheckHandler)
+	r.Get("/ready", readyCheckHandler(dg))
+	r.Method(http.MethodGet, "/metrics", promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
+
+	return otelhttp.NewHandler(r, service,
+		otelhttp.WithFilter(func(req *http.Request) bool {
+			return req.URL.Path != "/metrics" && req.URL.Path != "/health" && req.URL.Path != "/ready"
+		}),
+	)
 }
 
 // homepageHandler displays the homepage with last image stats.
