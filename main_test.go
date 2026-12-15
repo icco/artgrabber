@@ -51,13 +51,14 @@ func TestRandomUndeliveredImagesSkipsOversizedFiles(t *testing.T) {
 
 // TestContentSecurityPolicy asserts every route sends the CSP and no HSTS.
 func TestContentSecurityPolicy(t *testing.T) {
+	const want = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 	setupTestDB(t)
 	h := router(nil, prometheus.NewRegistry())
 	for _, path := range []string{"/", "/health", "/ready", "/metrics"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://artgrabber.example.com"+path, nil))
-		if got := rec.Header().Get("Content-Security-Policy"); got != csp {
-			t.Errorf("%s: Content-Security-Policy = %q, want %q", path, got, csp)
+		if got := rec.Header().Get("Content-Security-Policy"); got != want {
+			t.Errorf("%s: Content-Security-Policy = %q, want %q", path, got, want)
 		}
 		if got := rec.Header().Get("Strict-Transport-Security"); got != "" {
 			t.Errorf("%s: Strict-Transport-Security = %q, want empty", path, got)
