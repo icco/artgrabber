@@ -65,6 +65,15 @@ func (ImageFile) TableName() string {
 	return "processed_files"
 }
 
+// sameContent reports whether f and other describe the same version of a file.
+func (f *ImageFile) sameContent(other *ImageFile) bool {
+	if (f.ContentHash == nil) != (other.ContentHash == nil) {
+		return false
+	}
+	return (f.ContentHash == nil || *f.ContentHash == *other.ContentHash) &&
+		f.Size == other.Size && f.Modified.Equal(other.Modified)
+}
+
 // MessageTracking pairs a Discord message ID + emoji index to a file path.
 type MessageTracking struct {
 	MessageID string    `gorm:"primaryKey;not null"`
@@ -549,6 +558,16 @@ func storeDiscoveredFiles(ctx context.Context, entries []files.IsMetadata) {
 			Modified:    time.Time(fileMetadata.ServerModified),
 			ProcessedAt: now,
 		}
+		var existing ImageFile
+		if result := db.WithContext(ctx).Where("path = ?", file.Path).Find(&existing); result.Error != nil {
+			l.Errorw("Failed to find discovered file", "path", fileMetadata.PathDisplay, zap.Error(result.Error))
+			continue
+		}
+		// Every scan lists the whole folder, so rewriting unchanged rows would update the entire table.
+		if existing.Path != "" && existing.sameContent(file) {
+			continue
+		}
+
 		if contentHash != nil {
 			var duplicate ImageFile
 			result := db.WithContext(ctx).
@@ -564,13 +583,6 @@ func storeDiscoveredFiles(ctx context.Context, entries []files.IsMetadata) {
 			}
 		}
 
-		// Check the path first so an existing row can be updated without asking
-		// SQLite to raise a uniqueness error. This preserves delivery state.
-		var existing ImageFile
-		if result := db.WithContext(ctx).Where("path = ?", file.Path).Find(&existing); result.Error != nil {
-			l.Errorw("Failed to find discovered file", "path", fileMetadata.PathDisplay, zap.Error(result.Error))
-			continue
-		}
 		if existing.Path != "" {
 			result := db.WithContext(ctx).Model(&existing).Updates(map[string]any{
 				"size": file.Size, "modified": file.Modified, "processed_at": file.ProcessedAt,

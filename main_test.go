@@ -28,6 +28,30 @@ func TestStoreDiscoveredFilesSkipsDuplicateContentHash(t *testing.T) {
 	}
 }
 
+func TestStoreDiscoveredFilesOnlyRewritesChangedFiles(t *testing.T) {
+	setupTestDB(t)
+
+	scan := func(hash string) ImageFile {
+		t.Helper()
+		storeDiscoveredFiles(context.Background(), []files.IsMetadata{
+			&files.FileMetadata{Metadata: files.Metadata{Name: "one.jpg", PathLower: "/one.jpg", PathDisplay: "/one.jpg"}, ContentHash: hash, Size: 1},
+		})
+		var file ImageFile
+		if err := db.First(&file, "path = ?", "/one.jpg").Error; err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+
+	first := scan("original")
+	if again := scan("original"); !again.ProcessedAt.Equal(first.ProcessedAt) {
+		t.Errorf("unchanged file was rewritten: processed_at %v, want %v", again.ProcessedAt, first.ProcessedAt)
+	}
+	if changed := scan("edited"); changed.ContentHash == nil || *changed.ContentHash != "edited" {
+		t.Errorf("content hash = %v, want edited", changed.ContentHash)
+	}
+}
+
 func TestRandomUndeliveredImagesSkipsOversizedFiles(t *testing.T) {
 	setupTestDB(t)
 
